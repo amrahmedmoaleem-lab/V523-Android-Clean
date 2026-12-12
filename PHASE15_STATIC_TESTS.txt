@@ -1,0 +1,8 @@
+PASS - enumerates only immediate This PC items
+PASS - fixed sync folder
+PASS - only bundle pattern
+PASS - no recursive traversal
+PASS - no destructive filesystem commands
+PASS - MTP receive copy
+PASS - MTP send copy
+PASS - explicit non-merge warning
