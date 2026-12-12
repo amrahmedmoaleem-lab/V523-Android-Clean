@@ -26,8 +26,6 @@ import com.v523.mobile.ui.TransactionsScreen
 import com.v523.mobile.ui.PassportsScreen
 import com.v523.mobile.ui.AgentScreen
 import com.v523.mobile.sync.MtpSyncBundle
-import com.v523.mobile.sync.LanSyncRepository
-import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -212,16 +210,14 @@ private fun UsbReadinessScreen(records: RecordRepository) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var message by remember { mutableStateOf("لم يتم نقل أي بيانات بعد.") }
     var preview by remember { mutableStateOf<MtpSyncBundle.Preview?>(null) }
-    var lanAddress by remember { mutableStateOf("http://192.168.1.10:8765") }
-    var pairingToken by remember { mutableStateOf("") }
-    var syncing by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
                     it.write(MtpSyncBundle.exportJson(records))
                 } ?: error("تعذر فتح ملف الحفظ")
-            }.onSuccess { message = "تم إنشاء حزمة بيانات النظام. انقلها عبر MTP إلى مجلد المزامنة في الكمبيوتر." }
+            }.onSuccess { message = "تم إنشاء حزمة بيانات النظام. انقلها عبر MTP إلى مجلد V523_SYNC في الكمبيوتر." }
              .onFailure { message = "تعذر التصدير: ${it.message ?: "خطأ غير معروف"}" }
         }
     }
@@ -231,9 +227,11 @@ private fun UsbReadinessScreen(records: RecordRepository) {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: error("تعذر قراءة الملف")
                 MtpSyncBundle.validate(text)
+                text
             }.onSuccess {
-                preview = it
-                message = "الحزمة سليمة. هذه معاينة فقط؛ لم تُضف أو تُعدّل أي سجلات."
+                pendingImport = it
+                preview = MtpSyncBundle.validate(it)
+                message = "الحزمة سليمة. راجع المعاينة، ثم اضغط «تطبيق الحزمة» بعد موافقتك."
             }.onFailure {
                 preview = null
                 message = "رُفضت الحزمة: ${it.message ?: "ملف غير صالح"}"
@@ -247,47 +245,37 @@ private fun UsbReadinessScreen(records: RecordRepository) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("1 — تصدير بيانات الهاتف", fontWeight = FontWeight.Bold)
                 Text("ينشئ ملف JSON يحتوي سجلات المعاملات والجوازات المعروضة في النظام، ولا يحتوي حسابات المستخدمين أو كلمات المرور.")
-                Button(onClick = { exportLauncher.launch("V523_sync_export.json") }, modifier = Modifier.fillMaxWidth()) { Text("إنشاء حزمة تصدير") }
+                Button(onClick = {
+                    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }.format(java.util.Date())
+                    exportLauncher.launch("V523_ANDROID_$stamp.json")
+                }, modifier = Modifier.fillMaxWidth()) { Text("إنشاء حزمة تصدير") }
             }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("2 — فحص حزمة واردة", fontWeight = FontWeight.Bold)
-                Text("اختر حزمة JSON من الكمبيوتر لفحص نوعها وبصمتها وعدد سجلاتها. هذه المرحلة لا تدمج البيانات.")
+                Text("اختر حزمة JSON من الكمبيوتر لفحص نوعها وبصمتها وعدد سجلاتها، ثم طبّقها بعد الموافقة.")
                 OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("اختيار حزمة للفحص") }
                 preview?.let {
                     SummaryLine("سجلات المعاملات", it.transactionCount.toString())
                     SummaryLine("سجلات الجوازات", it.passportCount.toString())
                     SummaryLine("تاريخ إنشاء الحزمة", it.createdAt)
                 }
-            }
-        }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("3 — مزامنة مع بوابة Windows عبر الشبكة المحلية", fontWeight = FontWeight.Bold)
-                Text("شغّل خدمة المزامنة على الكمبيوتر وتأكد أن الهاتف والكمبيوتر على نفس الشبكة.")
-                OutlinedTextField(lanAddress, { lanAddress = it }, label = { Text("عنوان خدمة الكمبيوتر") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(pairingToken, { pairingToken = it }, label = { Text("رمز الربط") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(enabled = !syncing, onClick = {
-                    syncing = true
-                    message = "جارٍ الاتصال ببوابة Windows..."
-                    Thread({
-                        try {
-                            val deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
-                                ?: "android-${UUID.randomUUID()}"
-                            val result = LanSyncRepository(context).synchronize(lanAddress, pairingToken, deviceId)
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                message = result.message
-                                syncing = false
-                            }
-                        } catch (e: Exception) {
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                message = "تعذر ربط المزامنة: ${e.message ?: "خطأ غير معروف"}"
-                                syncing = false
-                            }
+                if (pendingImport != null) {
+                    Button(onClick = {
+                        runCatching {
+                            records.applyMtpJson(pendingImport!!)
+                        }.onSuccess { result ->
+                            message = "تمت المعاينة والدمج: إضافات ${result.inserted}، تحديثات ${result.updated}، مطابقة ${result.unchanged}، تعارضات ${result.conflicts}. النسخة الاحتياطية: ${result.backupPath}"
+                            pendingImport = null
+                            preview = null
+                        }.onFailure {
+                            message = "تعذر تطبيق الحزمة: ${it.message ?: "خطأ غير معروف"}"
                         }
-                    }).start()
-                }, modifier = Modifier.fillMaxWidth()) { Text(if (syncing) "جارٍ المزامنة..." else "مزامنة الآن") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("تطبيق الحزمة بعد الموافقة") }
+                }
             }
         }
         Divider()

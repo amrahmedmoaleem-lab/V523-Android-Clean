@@ -11,7 +11,7 @@ import java.util.Locale
 /**
  * Safe file-exchange envelope for the MTP workflow.
  * It deliberately excludes users, password hashes, app settings and device-private files.
- * Import is validation/preview only in this phase; it never writes to the database.
+ * Import validates and exposes the envelope for explicit database application.
  */
 object MtpSyncBundle {
     private const val FORMAT = "V523_MTP_SYNC"
@@ -28,6 +28,8 @@ object MtpSyncBundle {
                 put("agent", r.agent); put("received_date", r.receivedDate); put("office_date", r.officeDate)
                 put("embassy_date", r.embassyDate); put("agreed", r.agreed); put("paid", r.paid)
                 put("remaining", r.remaining)
+                put("sync_uid", r.syncUid)
+                put("sync_version", r.syncVersion)
             })
         }
         val pp = JSONArray()
@@ -38,6 +40,8 @@ object MtpSyncBundle {
                 put("location", r.location); put("office", r.office); put("delivered", r.delivered)
                 put("status", r.status); put("notes", r.notes); put("agreed", r.agreed)
                 put("received", r.received); put("remaining", r.remaining)
+                put("sync_uid", r.syncUid)
+                put("sync_version", r.syncVersion)
             })
         }
         data.put("transactions", tx)
@@ -67,11 +71,11 @@ object MtpSyncBundle {
         // Validate required fields without importing or executing any payload content.
         for (i in 0 until tx.length()) {
             val row = tx.getJSONObject(i)
-            require(row.has("id") && row.has("client_name") && row.has("agreed") && row.has("paid"))
+            require(row.has("sync_uid") && row.has("client_name") && row.has("agreed") && row.has("paid"))
         }
         for (i in 0 until pp.length()) {
             val row = pp.getJSONObject(i)
-            require(row.has("id") && row.has("citizen") && row.has("agreed") && row.has("received"))
+            require(row.has("sync_uid") && row.has("citizen") && row.has("agreed") && row.has("received"))
         }
         return Preview(tx.length(), pp.length(), envelope.optString("created_at"))
     }
