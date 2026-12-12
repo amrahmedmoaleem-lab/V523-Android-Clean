@@ -26,6 +26,8 @@ import com.v523.mobile.ui.TransactionsScreen
 import com.v523.mobile.ui.PassportsScreen
 import com.v523.mobile.ui.AgentScreen
 import com.v523.mobile.sync.MtpSyncBundle
+import com.v523.mobile.sync.LanSyncRepository
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -210,6 +212,9 @@ private fun UsbReadinessScreen(records: RecordRepository) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var message by remember { mutableStateOf("لم يتم نقل أي بيانات بعد.") }
     var preview by remember { mutableStateOf<MtpSyncBundle.Preview?>(null) }
+    var lanAddress by remember { mutableStateOf("http://192.168.1.10:8765") }
+    var pairingToken by remember { mutableStateOf("") }
+    var syncing by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             runCatching {
@@ -255,6 +260,34 @@ private fun UsbReadinessScreen(records: RecordRepository) {
                     SummaryLine("سجلات الجوازات", it.passportCount.toString())
                     SummaryLine("تاريخ إنشاء الحزمة", it.createdAt)
                 }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("3 — مزامنة مع بوابة Windows عبر الشبكة المحلية", fontWeight = FontWeight.Bold)
+                Text("شغّل خدمة المزامنة على الكمبيوتر وتأكد أن الهاتف والكمبيوتر على نفس الشبكة.")
+                OutlinedTextField(lanAddress, { lanAddress = it }, label = { Text("عنوان خدمة الكمبيوتر") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(pairingToken, { pairingToken = it }, label = { Text("رمز الربط") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(enabled = !syncing, onClick = {
+                    syncing = true
+                    message = "جارٍ الاتصال ببوابة Windows..."
+                    Thread({
+                        try {
+                            val deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+                                ?: "android-${UUID.randomUUID()}"
+                            val result = LanSyncRepository(context).synchronize(lanAddress, pairingToken, deviceId)
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                message = result.message
+                                syncing = false
+                            }
+                        } catch (e: Exception) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                message = "تعذر ربط المزامنة: ${e.message ?: "خطأ غير معروف"}"
+                                syncing = false
+                            }
+                        }
+                    }).start()
+                }, modifier = Modifier.fillMaxWidth()) { Text(if (syncing) "جارٍ المزامنة..." else "مزامنة الآن") }
             }
         }
         Divider()
