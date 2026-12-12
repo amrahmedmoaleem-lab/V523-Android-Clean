@@ -7,6 +7,13 @@ plugins {
 android {
     namespace = "com.v523.mobile"
     compileSdk = 35
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    kotlinOptions {
+        jvmTarget = "21"
+    }
     defaultConfig {
         applicationId = "com.v523.mobile"
         minSdk = 26
